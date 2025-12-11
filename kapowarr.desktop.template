@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Kapowarr
+Comment=Manage your comic library
+# Replace /path/to/kapowarr with the flake package binary path, e.g. /nix/store/.../bin/kapowarr
+Exec=/path/to/kapowarr %u
+Icon=kapowarr
+Type=Application
+Categories=Utility;Application;
+Terminal=false
