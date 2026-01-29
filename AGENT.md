@@ -11,12 +11,11 @@ High-level goals
 - Produce a `flake.nix` that builds Kapowarr as a user-installable package.
 - Provide a `devShell` for development and reproducible builds.
 - Supply a runtime wrapper (and optional `.desktop`) to integrate the GUI on NixOS.
-- Document WSL2 and NixOS testing steps, and record any gotchas.
 
 Current environment and limitations
 ----------------------------------
-- Host OS: Windows with an Ubuntu WSL2 instance (nix installed inside WSL2).
-- Limitations: GUI testing inside WSL2 may require an X server or Wayland bridge; building with `nix` in WSL can behave differently than on native NixOS. Some desktop integration tests may need a NixOS VM or a separate Linux machine.
+- Host OS: Ubunutu with a multi-user installation of nix
+- Limitations: GUI testing inside a dev MV may require an X server or Wayland bridge; building with `nix` on other systems may behave differently than on native NixOS. Some desktop integration tests may need a NixOS VM or a separate Linux machine.
 
 Approach (overview)
 -------------------
@@ -24,12 +23,29 @@ Approach (overview)
 2. Choose a build strategy: prefer `buildPythonPackage` using the repository's `requirements.txt` (pin versions in the flake), or use `poetry2nix` if a `poetry.lock` appears.
 3. Create a minimal `flake.nix` with `packages`, `devShell`, and `apps` outputs.
 4. Add a small wrapper that sets necessary environment variables for GUI runtimes and desktop integration (`XDG_DATA_DIRS`, icon paths, etc.).
-5. Test the derivation via `nix build` in WSL2; if GUI tests are required, boot a NixOS VM or use a container that provides an X server.
+5. Test the derivation via `nix build` in VM; if GUI tests are required, boot a NixOS VM or use a container that provides an X server.
+6. Some dependencies my not be available in nixpkgs. So far bencoding has been identified (get exact package name and version number for the sake of clarity)
+	- **RESOLVED**: Created custom `bencoding` package by fetching from GitHub (dust8/bencoding v0.2.6)
+	- Package is simple with no dependencies - builds successfully with setuptools
+	- Hash: `sha256-5b7pzIa7sRDXOz/9PCDRHuXwPfg8zWCaK9V0Iue3h3E=`
 
 Packaging recommendation
 ------------------------
-- The repository currently contains a `pyproject.toml` and a `requirements.txt` but no `poetry.lock` file. Use `buildPythonPackage` / `python3Packages.buildPythonApplication` and convert `requirements.txt` into pinned inputs (or vendor a `requirements.lock`) inside the flake.
-- If the project later adopts Poetry with a `poetry.lock`, `poetry2nix` becomes a better option.
+- The repository contains a `pyproject.toml`, `requirements.txt` and `requirements-dev.txt`.
+- The `pyproject.toml` contains metadata but **no dependency declarations** - all runtime dependencies are in `requirements.txt`
+- Used `buildPythonApplication` with `format = "other"` since Kapowarr is a Flask application, not a traditional installable Python package
+- Dependencies from requirements.txt mapped to nixpkgs pythonPackages:
+  - typing_extensions → typing-extensions
+  - requests → requests  
+  - beautifulsoup4 → beautifulsoup4
+  - flask → flask
+  - waitress → waitress
+  - cryptography → cryptography
+  - bencoding → custom package (see above)
+  - aiohttp → aiohttp
+  - flask-socketio → flask-socketio
+  - websocket-client → websocket-client
+- Critical: Must use `wrapProgram` in `postFixup` to set PYTHONPATH for runtime dependencies
 
 Runtime shape and desktop integration
 ------------------------------------
@@ -37,23 +53,13 @@ Runtime shape and desktop integration
 	- Provide a systemd/user service or `.desktop` file that launches the packaged server and opens the user browser to `http://localhost:PORT`.
 	- Optionally create a wrapper that sets `XDG_DATA_DIRS` and provides an `xdg-open` call so it behaves like a desktop app on NixOS.
 
-Practical WSL2 tips
---------------------
-- Install and run an X server on Windows (e.g. `VcXsrv` or `X410`) or use `wslg` if available.
-- Export `DISPLAY` and ensure networking allows the WSL2 instance to connect to the X server.
-- Some `nix` operations are slow in WSL; prefer a NixOS VM for final runtime validation if build/test performance becomes a blocker.
-
 Planned steps (tracked)
 -----------------------
 - Audit upstream repo for packaging files and dependencies.
 - Choose packaging method (poetry2nix vs. buildPythonPackage).
 - Scaffold `flake.nix` and `devShell`.
 - Implement Python derivation and desktop wrapper.
-- Test build in WSL2 and a NixOS VM; document results.
-
-Next action
------------
-I'll start by auditing the upstream Kapowarr repository to determine the correct packaging method and dependency list. Findings and any necessary changes will be recorded here.
+- Test build on VM and a NixOS VM; document results.
 
 Notes
 -----

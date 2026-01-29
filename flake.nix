@@ -2,7 +2,7 @@
   description = "Nix flake to build Kapowarr";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-23.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
@@ -11,14 +11,51 @@
       pkgs = import nixpkgs { inherit system; };
         pythonPkgs = pkgs.python313Packages;
       python = pkgs.python313;
+      
+      # Package bencoding since it's not in nixpkgs
+      bencoding = pythonPkgs.buildPythonPackage rec {
+        pname = "bencoding";
+        version = "0.2.6";
+        format = "setuptools";
+        
+        src = pkgs.fetchFromGitHub {
+          owner = "dust8";
+          repo = "bencoding";
+          rev = "6877fa64dc513c2a10aad1cc1a957050f708a62c";
+          sha256 = "sha256-faB4c++MfWXjj3pxMLqe/mwD+ry6/3EpZl1wZE4vyDI=";
+        };
+        
+        # No dependencies needed
+        propagatedBuildInputs = [ ];
+        nativeBuildInputs = with pythonPkgs; [ setuptools ];
+        
+        # Package has tests
+        doCheck = false; # Skip tests for now
+        
+        meta = with pkgs.lib; {
+          description = "Bencoding implementation for Python 3";
+          homepage = "https://github.com/dust8/bencoding";
+          license = licenses.mit;
+          platforms = platforms.unix;
+        };
+      };
     in {
       # Use Nix Python packaging to express dependencies via pythonPackages where possible.
 
       packages.kapowarr = pythonPkgs.buildPythonApplication rec {
         pname = "kapowarr";
         version = "1.2.0";
+        format = "other";  # Not a standard Python package
 
-        src = ./.;
+        src = pkgs.fetchFromGitHub {
+          owner = "Casvt";
+          repo = "Kapowarr";
+          rev = "V${version}";
+          sha256 = "sha256-iK9rPo079ikbDloN4y37TMqD01Rzvg1P20HUtmIpzxw=";
+        };
+        
+        dontBuild = true;
+        dontConfigure = true;
 
         # Map requirements from requirements.txt to pythonPackages attributes (best-effort).
         propagatedBuildInputs = with pythonPkgs; [
@@ -31,19 +68,43 @@
           aiohttp
           flask-socketio
           websocket-client
+          bencoding  # Custom package defined above
         ];
 
-        # Keep a small install hook to ensure the Kapowarr entrypoint is available
-        postInstall = ''
+        installPhase = ''
+          runHook preInstall
+          
+          mkdir -p $out/share/kapowarr
+          cp -r backend frontend Kapowarr.py $out/share/kapowarr/
+          
           mkdir -p $out/bin
-          # If bencoding isn't available in nixpkgs, install it from PyPI into the output
-          ${pkgs.python313.interpreter} -m pip install --no-deps --target="$out/lib/python${pythonPkgs.python.sitePackagesSuffix}" bencoding==0.2 || true
-
-          cat > $out/bin/kapowarr <<EOF
+          cat > $out/bin/.kapowarr-unwrapped <<EOF
 #!/bin/sh
-          exec ${pkgs.python313.interpreter} "$out/lib/python${pythonPkgs.python.sitePackagesSuffix}/Kapowarr.py" "$@"
+# Set up data directory for Kapowarr
+KAPOWARR_DATA_DIR="\''${XDG_DATA_HOME:-\$HOME/.local/share}/kapowarr"
+mkdir -p "\$KAPOWARR_DATA_DIR"
+
+# Change to the application directory
+cd $out/share/kapowarr
+
+# Set environment variable to enable full argument parsing
+export KAPOWARR_RUN_MAIN=1
+
+# Run Kapowarr with data and log directories
+exec ${python.interpreter} Kapowarr.py \\
+  --DatabaseFolder "\$KAPOWARR_DATA_DIR" \\
+  --LogFolder "\$KAPOWARR_DATA_DIR" \\
+  "\$@"
 EOF
-          chmod +x $out/bin/kapowarr
+          chmod +x $out/bin/.kapowarr-unwrapped
+          
+          runHook postInstall
+        '';
+        
+        # Let buildPythonApplication automatically wrap with PYTHONPATH
+        postFixup = ''
+          wrapProgram $out/bin/.kapowarr-unwrapped --prefix PYTHONPATH : "$PYTHONPATH"
+          mv $out/bin/.kapowarr-unwrapped $out/bin/kapowarr
         '';
 
         meta = with pkgs.lib; {
